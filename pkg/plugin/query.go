@@ -99,7 +99,7 @@ func (d *Datasource) handleQuery(q backend.DataQuery) backend.DataResponse {
 		"calcMethod", calcMethod,
 	)
 
-	raw, traceID, err := d.uclient.Invoke(payload)
+	raw, traceID, err := d.queryMetricDataBatches(payload, metricInfos)
 	if err != nil {
 		return backend.DataResponse{Error: err}
 	}

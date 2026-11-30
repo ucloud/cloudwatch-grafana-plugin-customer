@@ -46,15 +46,22 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
   const [metricOptions, setMetricOptions] = useState<Option[]>([]);
   const [resourceOptions, setResourceOptions] = useState<Option[]>([]);
   const [aggregationOptions, setAggregationOptions] = useState<Array<SelectableValue<string>>>([]);
+  const latestQuery = useRef(query);
+  latestQuery.current = query;
 
   // 用户修改字段后再触发查询（Grafana 推荐模式）。不要在 useEffect 里自动 onRunQuery：
   // 挂载时会与 Explore 自身的首次查询并发，Grafana 13.3 Explore 的 Run query 按钮会一直转圈。
-  const onKeyChange = useCallback(
-    (key: keyof MyQuery, value: any) => {
-      onChange({ ...query, [key]: value });
+  const onQueryChange = useCallback(
+    (next: MyQuery) => {
+      latestQuery.current = next;
+      onChange(next);
       onRunQuery();
     },
-    [query, onChange, onRunQuery]
+    [onChange, onRunQuery]
+  );
+  const onKeyChange = useCallback(
+    (key: keyof MyQuery, value: any) => onQueryChange({ ...latestQuery.current, [key]: value }),
+    [onQueryChange]
   );
 
   // 当前选中产品是否为全局产品（GlobalService === 1 → 隐藏地域）
@@ -65,22 +72,33 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
 
   // 初次加载：项目、产品、聚合方式
   useEffect(() => {
+    let cancelled = false;
     datasource.getResource<Option[]>('/projects').then(setProjectOptions).catch(() => setProjectOptions([]));
     datasource.getResource<Option[]>('/products').then(setProductOptions).catch(() => setProductOptions([]));
     datasource
       .getResource<Array<{ text: string; value: string }>>('/aggregations')
       .then((list) => {
+        if (cancelled) {
+          return;
+        }
         const opts = (list || []).map((it) => ({ label: it.text, value: it.value }));
         setAggregationOptions(opts);
         // 默认值：标记 "(默认)" 后缀的那一项；若当前未选中则自动选
-        if (!calcMethod) {
+        if (!latestQuery.current.calcMethod) {
           const def = (list || []).find((it) => (it.text || '').includes('(默认)'));
           if (def) {
-            onChange({ ...query, calcMethod: def.value });
+            onKeyChange('calcMethod', def.value);
           }
         }
       })
-      .catch(() => setAggregationOptions([]));
+      .catch(() => {
+        if (!cancelled) {
+          setAggregationOptions([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datasource]);
 
@@ -176,15 +194,14 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
             const nextProduct = productOptions.find((p) => p.value === e?.value);
             const nextIsGlobal = nextProduct?.globalService === 1;
             // 切换产品时清空地域/指标/资源，并记录是否全局产品（用于后端校验）
-            onChange({
-              ...query,
+            onQueryChange({
+              ...latestQuery.current,
               productKey: e?.value,
               isGlobalProduct: nextIsGlobal,
               region: undefined,
               metric: undefined,
               resourceIds: [],
             });
-            onRunQuery();
           }}
           isSearchable
         />
@@ -228,6 +245,8 @@ export function QueryEditor({ query, onChange, onRunQuery, datasource }: Props) 
           value={resourceIds}
           options={resourceSelectOptions}
           onChange={onResourceChange}
+          closeMenuOnSelect={false}
+          blurInputOnSelect={false}
           disabled={!canLoadResources}
         />
       </InlineField>
